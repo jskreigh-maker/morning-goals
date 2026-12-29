@@ -23,7 +23,7 @@ section { border-top: 1px solid var(--line); padding-top: 1.25rem; display: grid
 .dim { color: var(--dim); }
 .time { font-size: 4.5rem; line-height: 1; font-variant-numeric: tabular-nums; font-weight: 300; }
 button, .button { font: inherit; font-weight: 600; min-height: 3.25rem; padding: .75rem 1.25rem; border: 0; border-radius: .75rem; background: var(--accent); color: #1a1206; text-align: center; text-decoration: none; cursor: pointer; }
-button.plain { background: none; color: var(--dim); font-weight: 400; text-decoration: underline; min-height: 2.75rem; }
+button.plain, .button.plain { background: none; color: var(--dim); font-weight: 400; text-decoration: underline; min-height: 2.75rem; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 label { display: grid; gap: .5rem; }
 textarea { font: inherit; width: 100%; padding: .75rem; color: inherit; background: #171a21; border: 1px solid #5d6270; border-radius: .6rem; }
@@ -100,10 +100,30 @@ function show(name, ...children) {
 }
 const plain = (text, onclick) => h('button', { className: 'plain', textContent: text, onclick });
 const skipButton = () => plain("I can't do this today", showSkip);
+
+// The link may not prefill on every phone, so the same question is copied too.
+const aiLink = (g, currentStep) => h('a', {
+  className: 'button plain', target: '_blank', rel: 'noopener', textContent: 'Break this down with AI', href: 'https://claude.ai/new',
+  onclick: e => {
+    const question = [
+      `Help me break down this week's step for one of my goals into small actions.`,
+      `Goal: ${g.goal}`,
+      ...g.plan.map(p => `Plan: ${p}`),
+      `This week's step: ${currentStep() || 'not chosen yet, please suggest one'}`,
+      `Today is ${goalDay()}. If the step is vague, ask me one or two questions first. Then give me 3 to 5 actions that each take 30 minutes or less, in order, and say how I will know each one is finished. End with one sentence under 30 words that sums up the week, so I can paste it into my goals app as my step.`,
+    ].join('\n');
+    const link = e.currentTarget;
+    link.href = 'https://claude.ai/new?q=' + encodeURIComponent(question);
+    navigator.clipboard?.writeText(question).then(() => {
+      link.textContent = 'Opened Claude. If the chat is empty, paste: your question is copied';
+    }, () => {});
+  },
+});
 const goalCard = (g, withPlan) => h('section', {},
   h('h2', { textContent: g.goal }),
   g.why && h('p', { className: 'dim', textContent: g.why }),
   g.step && h('p', { textContent: `This week: ${g.step}` }),
+  withPlan && aiLink(g, () => g.step),
   withPlan && g.plan.length > 0 && h('details', {}, h('summary', { textContent: 'How I get there' }),
     h('ul', {}, ...g.plan.map(p => h('li', { textContent: p })))));
 
@@ -228,7 +248,7 @@ function showWeek() {
   show('week',
     h('h1', { textContent: 'One step for each goal this week' }),
     h('p', { className: 'dim', textContent: 'You will hear these every morning until next Sunday.' }),
-    ...goals.map((g, i) => h('section', {}, h('label', {}, h('span', { textContent: g.goal }), fields[i]))),
+    ...goals.map((g, i) => h('section', {}, h('label', {}, h('span', { textContent: g.goal }), fields[i]), aiLink(g, () => fields[i].value.trim()))),
     h('button', {
       textContent: "Save this week's steps",
       onclick: () => {
