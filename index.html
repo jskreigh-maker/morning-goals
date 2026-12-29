@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0d0f14">
+<title>Morning goals</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: dark; --bg: #0d0f14; --text: #e6dfd3; --dim: #a59d90; --accent: #e0a458; --line: #2b2e37; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 18px/1.5 ui-rounded, system-ui, sans-serif; }
+main { max-width: 34rem; min-height: 100dvh; margin: auto; padding: max(2rem, env(safe-area-inset-top)) 1.25rem max(2rem, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1.25rem; }
+main.quiet { justify-content: center; text-align: center; }
+h1 { font-size: 1.7rem; line-height: 1.25; margin: 0; font-weight: 600; text-wrap: balance; }
+h1:focus { outline: none; }
+h2 { font-size: 1.1rem; line-height: 1.4; margin: 0; font-weight: 600; }
+p, ul, ol { margin: 0; }
+ul, ol { padding-left: 1.3rem; }
+li + li { margin-top: .4rem; }
+section { border-top: 1px solid var(--line); padding-top: 1.25rem; display: grid; gap: .5rem; }
+.dim { color: var(--dim); }
+.time { font-size: 4.5rem; line-height: 1; font-variant-numeric: tabular-nums; font-weight: 300; }
+button, .button { font: inherit; font-weight: 600; min-height: 3.25rem; padding: .75rem 1.25rem; border: 0; border-radius: .75rem; background: var(--accent); color: #1a1206; text-align: center; text-decoration: none; cursor: pointer; }
+button.plain { background: none; color: var(--dim); font-weight: 400; text-decoration: underline; min-height: 2.75rem; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+label { display: grid; gap: .5rem; }
+textarea { font: inherit; width: 100%; padding: .75rem; color: inherit; background: #171a21; border: 1px solid #5d6270; border-radius: .6rem; }
+summary { cursor: pointer; padding: .6rem 0; }
+details ol { display: grid; gap: .3rem; }
+.error { color: #ff9d8a; }
+.error:empty { display: none; }
+code { color: var(--accent); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+
+<template id="setup">
+  <details>
+    <summary>Set up the 4am block (once, about 10 minutes)</summary>
+    <section>
+      <p class="dim">Do this in the iPhone Shortcuts app. Names can differ slightly between iOS versions.</p>
+      <h2>1. Make a shortcut named exactly Goals Done</h2>
+      <ol>
+        <li>Add a <b>Text</b> action. Put the <b>Shortcut Input</b> variable in it.</li>
+        <li>Add <b>Save File</b>. Turn off <b>Ask Where to Save</b>, choose the <b>Shortcuts</b> folder, set the subpath to <code>goals-done.txt</code> and turn on <b>Overwrite If File Exists</b>.</li>
+      </ol>
+      <h2>2. Make a shortcut named exactly Goals Gate</h2>
+      <ol>
+        <li>Add <b>Adjust Date</b>: subtract 4 hours from <b>Current Date</b>.</li>
+        <li>Add <b>Format Date</b>: format the adjusted date as Custom, <code>yyyy-MM-dd</code>.</li>
+        <li>Add <b>Get File from Folder</b>: the <b>Shortcuts</b> folder, path <code>goals-done.txt</code>. Turn off <b>Error If Not Found</b>.</li>
+        <li>Add <b>Get Text from Input</b>, using that file.</li>
+        <li>Add <b>If</b>: the text <b>contains</b> the formatted date. Leave the first part empty.</li>
+        <li>Under <b>Otherwise</b>, add <b>Open URLs</b> with <code class="url"></code></li>
+      </ol>
+      <h2>3. Make the automation</h2>
+      <ol>
+        <li>Go to <b>Automation</b>, tap <b>+</b>, then choose <b>App</b>.</li>
+        <li>Choose your social, video, game, email and work apps. Leave out Safari, Shortcuts, Phone, Messages and Maps.</li>
+        <li>Choose <b>Is Opened</b> and <b>Run Immediately</b>, then pick <b>Goals Gate</b>.</li>
+      </ol>
+      <h2>4. Test it</h2>
+      <ol>
+        <li>Open a blocked app. It should bring you here.</li>
+        <li>Finish the ritual, or skip with the reason "testing". Tap <b>Unlock my apps</b> and allow what iPhone asks.</li>
+        <li>Open the app again. It should stay open.</li>
+      </ol>
+    </section>
+  </details>
+</template>
+
+<script type="module">
+import { goalDay, weekOf, parseGoals, formatGoals } from './logic.js';
+
+const MEDITATION_MS = 5 * 60 * 1000;
+const app = document.getElementById('app');
+const load = (key, fallback) => JSON.parse(localStorage.getItem(key)) ?? fallback;
+const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+
+const phase = () => { const t = load('today'); return t?.day === goalDay() ? t.phase : 'goals'; };
+const setPhase = p => save('today', { day: goalDay(), phase: p });
+
+let view, run = 0, timer, audio, wakeLock;
+
+function h(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children.filter(Boolean));
+  return el;
+}
+function show(name, ...children) {
+  view = name;
+  app.className = ['speaking', 'meditating'].includes(name) ? 'quiet' : '';
+  app.replaceChildren(...children.filter(Boolean));
+  const title = app.querySelector('h1');
+  if (title) { title.tabIndex = -1; title.focus(); }
+  scrollTo(0, 0);
+}
+const plain = (text, onclick) => h('button', { className: 'plain', textContent: text, onclick });
+const skipButton = () => plain("I can't do this today", showSkip);
+const goalCard = (g, withPlan) => h('section', {},
+  h('h2', { textContent: g.goal }),
+  g.why && h('p', { className: 'dim', textContent: g.why }),
+  g.step && h('p', { textContent: `This week: ${g.step}` }),
+  withPlan && g.plan.length > 0 && h('details', {}, h('summary', { textContent: 'How I get there' }),
+    h('ul', {}, ...g.plan.map(p => h('li', { textContent: p })))));
+
+function setupGuide() {
+  const guide = document.getElementById('setup').content.cloneNode(true);
+  guide.querySelector('.url').textContent = location.origin + location.pathname;
+  return guide;
+}
+
+function render() {
+  const goals = load('goals');
+  if (!goals) return showEdit();
+  ({ goals: showGoals, meditate: showMeditate, week: showWeek, done: showDone })[phase()]();
+}
+
+function showGoals(error = '') {
+  show('goals',
+    h('h1', { textContent: 'Your goals, then five quiet minutes' }),
+    h('p', { className: 'dim', textContent: 'Turn your volume up. If you leave this page, the part you are on starts over.' }),
+    h('p', { className: 'error', role: 'alert', textContent: error }),
+    h('button', { textContent: 'Read my goals to me', onclick: () => begin(readGoals) }),
+    ...load('goals').map(g => goalCard(g)),
+    plain('Edit goals', showEdit), skipButton());
+}
+function showMeditate() {
+  show('meditate',
+    h('h1', { textContent: 'Five quiet minutes' }),
+    h('p', { className: 'dim', textContent: 'You have heard your goals. Stay on this page until the second bell, or the time starts over.' }),
+    h('button', { textContent: 'Start meditating', onclick: () => begin(meditate) }),
+    skipButton());
+}
+
+// Runs inside the tap: iPhone only allows sound that a tap started.
+function begin(part) {
+  const id = ++run;
+  if (navigator.audioSession) navigator.audioSession.type = 'playback'; // bells still sound with the silent switch on
+  audio ??= new AudioContext();
+  audio.resume();
+  navigator.wakeLock?.request('screen').then(l => { if (id === run) wakeLock = l; else l.release(); }, () => {});
+  part(id);
+}
+function stop() {
+  run++;
+  clearInterval(timer);
+  window.speechSynthesis?.cancel();
+  wakeLock?.release();
+  wakeLock = null;
+}
+
+let utterance; // kept outside speak() because Safari can drop an unreferenced one before it ends
+const speak = text => new Promise((resolve, reject) => {
+  utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-US';
+  utterance.rate = 0.95;
+  utterance.onend = resolve;
+  utterance.onerror = reject;
+  speechSynthesis.speak(utterance);
+});
+
+async function readGoals(id) {
+  const goals = load('goals');
+  try {
+    for (const [i, g] of goals.entries()) {
+      show('speaking',
+        h('p', { className: 'dim', textContent: `Goal ${i + 1} of ${goals.length}` }),
+        h('h1', { textContent: g.goal }),
+        g.why && h('p', { className: 'dim', textContent: g.why }),
+        g.step && h('p', { textContent: `This week: ${g.step}` }));
+      for (const line of [`Goal ${i + 1}. ${g.goal}`, g.why && `Why. ${g.why}`, g.step && `This week. ${g.step}`].filter(Boolean)) {
+        await speak(line);
+        if (id !== run) return;
+      }
+    }
+  } catch {
+    if (id !== run) return;
+    stop();
+    return showGoals("Your phone couldn't read the goals aloud. Tap the button to try again.");
+  }
+  setPhase('meditate');
+  meditate(id);
+}
+
+function bell() {
+  const t = audio.currentTime;
+  [[528, .4], [1056, .15], [1590, .07]].forEach(([freq, volume]) => {
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(.0001, t + 5);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 5);
+  });
+}
+
+function meditate(id) {
+  const time = h('p', { className: 'time', role: 'timer' });
+  show('meditating', h('h1', { textContent: 'Breathe' }), time);
+  bell();
+  const end = performance.now() + MEDITATION_MS;
+  const tick = () => {
+    if (id !== run) return;
+    const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+    time.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (left) return;
+    bell();
+    stop();
+    finish();
+  };
+  tick();
+  timer = setInterval(tick, 250);
+}
+
+function finish() {
+  setPhase(load('week') === weekOf(goalDay()) ? 'done' : 'week');
+  render();
+}
+
+function showWeek() {
+  const goals = load('goals');
+  const fields = goals.map(g => h('textarea', { rows: 3, value: g.step }));
+  show('week',
+    h('h1', { textContent: 'One step for each goal this week' }),
+    h('p', { className: 'dim', textContent: 'You will hear these every morning until next Sunday.' }),
+    ...goals.map((g, i) => h('section', {}, h('label', {}, h('span', { textContent: g.goal }), fields[i]))),
+    h('button', {
+      textContent: "Save this week's steps",
+      onclick: () => {
+        save('goals', goals.map((g, i) => ({ ...g, step: fields[i].value.replace(/\s+/g, ' ').trim() })));
+        save('week', weekOf(goalDay()));
+        setPhase('done');
+        render();
+      },
+    }));
+}
+
+function showSkip() {
+  stop();
+  const reason = h('textarea', { rows: 3 });
+  const error = h('p', { className: 'error', role: 'alert' });
+  show('skip',
+    h('h1', { textContent: 'Why not today?' }),
+    h('label', {}, h('span', { textContent: 'Write the real reason. It stays on your list of skipped days.' }), reason),
+    error,
+    h('button', {
+      textContent: 'Skip today',
+      onclick: () => {
+        if (reason.value.trim().length < 5) { error.textContent = 'Write a few words first.'; return; }
+        save('skips', [...load('skips', []), { day: goalDay(), reason: reason.value.trim() }]);
+        setPhase('done');
+        render();
+      },
+    }),
+    plain('Go back', render));
+}
+
+function showDone() {
+  const skips = load('skips', []);
+  const skipped = skips.at(-1)?.day === goalDay();
+  show('done',
+    h('h1', { textContent: skipped ? 'Skipped today' : 'Done for today' }),
+    h('p', { className: 'dim', textContent: 'Tap below so your apps open normally until 4am tomorrow.' }),
+    h('a', {
+      className: 'button', textContent: 'Unlock my apps',
+      href: `shortcuts://run-shortcut?name=${encodeURIComponent('Goals Done')}&input=text&text=${goalDay()}`,
+    }),
+    ...load('goals').map(g => goalCard(g, true)),
+    skips.length > 0 && h('section', {}, h('details', {},
+      h('summary', { textContent: `Skipped days: ${skips.length}` }),
+      h('ul', {}, ...skips.toReversed().map(s => h('li', { textContent: `${s.day}: ${s.reason}` }))))),
+    plain('Edit or back up goals', showEdit),
+    setupGuide());
+}
+
+function showEdit() {
+  const goals = load('goals');
+  const text = h('textarea', { rows: 14, value: goals ? formatGoals(goals) : '', placeholder: 'Goal: ...\nWhy: ...\nStep: ...\nPlan: ...' });
+  const error = h('p', { className: 'error', role: 'alert' });
+  const copy = plain('Copy as backup', async () => {
+    try { await navigator.clipboard.writeText(text.value); copy.textContent = 'Copied. Paste it into Notes'; }
+    catch { text.select(); copy.textContent = 'Select the text above and copy it'; }
+  });
+  show('edit',
+    h('h1', { textContent: goals ? 'Edit your goals' : 'Paste your goals' }),
+    h('p', { className: 'dim', textContent: 'They are saved only in this browser, so keep a copy in Notes.' }),
+    h('label', {}, h('span', { textContent: 'Start each line with Goal, Why, Step or Plan, then a colon' }), text),
+    error,
+    h('button', {
+      textContent: 'Save goals',
+      onclick: () => {
+        try { save('goals', parseGoals(text.value)); } catch (e) { error.textContent = e.message; return; }
+        if (!goals) save('week', weekOf(goalDay()));
+        navigator.storage?.persist?.();
+        render();
+      },
+    }),
+    goals && copy, goals && plain('Go back', render),
+    setupGuide());
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return stop();
+  if (!['edit', 'week', 'skip'].includes(view)) render(); // never wipe something half typed
+});
+navigator.serviceWorker?.register('sw.js');
+render();
+</script>
+</body>
+</html>
